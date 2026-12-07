@@ -58,11 +58,16 @@ object XAutoSignupHelper {
                 let activeCycleId = -1;
                 let pickedFullName = '';
                 let pickedDob = null;
+                let emailScreenFirstSeenAt = 0;
+                let emailInputTappedAt = 0;
+                let emailTypingUntil = 0;
+                let emailNativeTypeAttempts = 0;
                 let emailFilledAt = 0;
                 let emailContinueClickedAt = 0;
                 let emailContinueRetries = 0;
                 let emailSomethingWrongCount = 0;
                 let emailSomethingWrongAt = 0;
+                let loginScreenFirstSeenAt = 0;
                 let signupOtpReqAt = 0;
                 let signupOtpFilledAt = 0;
                 let dobSubmittedAt = 0;
@@ -97,11 +102,16 @@ object XAutoSignupHelper {
                   const month = 1 + Math.floor(Math.random() * 12);
                   const day = 1 + Math.floor(Math.random() * 28);
                   pickedDob = { year, month, day };
+                  emailScreenFirstSeenAt = 0;
+                  emailInputTappedAt = 0;
+                  emailTypingUntil = 0;
+                  emailNativeTypeAttempts = 0;
                   emailFilledAt = 0;
                   emailContinueClickedAt = 0;
                   emailContinueRetries = 0;
                   emailSomethingWrongCount = 0;
                   emailSomethingWrongAt = 0;
+                  loginScreenFirstSeenAt = 0;
                   signupOtpReqAt = 0;
                   signupOtpFilledAt = 0;
                   dobSubmittedAt = 0;
@@ -1067,13 +1077,50 @@ object XAutoSignupHelper {
                       (ctx.includes('email') && !ctx.includes('code'))
                     );
                     if (emailInput && (lowText.includes("see what's happening") || lowText.includes("see what’s happening") || !lowText.includes('sign in to x'))) {
-                      if ((emailInput.value || '').trim() !== st.xEmail && now - emailFilledAt > 1200) {
-                        emailFilledAt = now;
+                      if (emailScreenFirstSeenAt === 0) {
+                        emailScreenFirstSeenAt = now;
+                        return;
+                      }
+                      if (now - emailScreenFirstSeenAt < 1500) {
+                        return;
+                      }
+
+                      if ((emailInput.value || '').trim() !== st.xEmail) {
+                        emailFilledAt = 0;
                         emailContinueClickedAt = 0;
                         emailContinueRetries = 0;
                         emailSomethingWrongCount = 0;
                         emailSomethingWrongAt = 0;
+                        if (emailTypingUntil > 0 && now < emailTypingUntil) {
+                          return;
+                        }
+                        if (emailInputTappedAt === 0 || (emailTypingUntil > 0 && now >= emailTypingUntil && emailNativeTypeAttempts < 2)) {
+                          if ((emailInput.value || '').length > 0) {
+                            setReactValue(emailInput, '');
+                          }
+                          emailInputTappedAt = now;
+                          emailTypingUntil = 0;
+                          dispatchHumanFingerTap(emailInput);
+                          return;
+                        }
+                        if (now - emailInputTappedAt < 420) {
+                          return;
+                        }
+                        if (emailNativeTypeAttempts < 2 && window.BlastAutoBridge && typeof window.BlastAutoBridge.typeHumanText === 'function') {
+                          try { emailInput.focus(); } catch (_) {}
+                          emailNativeTypeAttempts++;
+                          emailTypingUntil = now + st.xEmail.length * 65 + 650;
+                          if (window.BlastAutoBridge.typeHumanText(st.xEmail)) {
+                            return;
+                          }
+                        }
+                        emailFilledAt = now;
                         setReactValue(emailInput, st.xEmail);
+                        return;
+                      }
+
+                      if (emailFilledAt === 0) {
+                        emailFilledAt = now;
                         return;
                       }
 
@@ -1137,7 +1184,7 @@ object XAutoSignupHelper {
                       }
 
                       const contBtn = findClickableByRegex(/^continue$|^next$/i);
-                      if (contBtn && (emailInput.value || '').trim() === st.xEmail && now - emailFilledAt > 450) {
+                      if (contBtn && (emailInput.value || '').trim() === st.xEmail && now - emailFilledAt >= 900) {
                         const cooldownMs = emailContinueRetries === 0 ? 0 : 4000;
                         if (now - emailContinueClickedAt > cooldownMs) {
                           if (emailContinueRetries === 1) {
@@ -1157,6 +1204,10 @@ object XAutoSignupHelper {
                       }
                       return;
                     }
+                    emailScreenFirstSeenAt = 0;
+                    emailInputTappedAt = 0;
+                    emailTypingUntil = 0;
+                    emailNativeTypeAttempts = 0;
                     emailContinueClickedAt = 0;
                     emailContinueRetries = 0;
                     emailSomethingWrongCount = 0;
@@ -1164,12 +1215,21 @@ object XAutoSignupHelper {
 
                     // 2f. If landed on "Sign in to X" first, click "Sign up" or "Create account"
                     if ((lowText.includes('sign in to x') || lowText.includes('happening now')) && !emailInput && !pwdInput) {
+                      if (loginScreenFirstSeenAt === 0) {
+                        loginScreenFirstSeenAt = now;
+                        return;
+                      }
+                      if (now - loginScreenFirstSeenAt < 700) {
+                        return;
+                      }
                       const signUpLink = findClickableByRegex(/^sign\s*up$|^create\s*account$/i);
                       if (signUpLink && now - lastCreateAccClickAt > 2500) {
                         lastCreateAccClickAt = now;
-                        dispatchFullTap(signUpLink);
+                        dispatchHumanFingerTap(signUpLink);
                         return;
                       }
+                    } else {
+                      loginScreenFirstSeenAt = 0;
                     }
                   } finally {
                     stepRunning = false;

@@ -19,6 +19,8 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -702,6 +704,67 @@ class WebViewStore(private val appContext: Context) {
             }
             runCatching { latch.await(350L, java.util.concurrent.TimeUnit.MILLISECONDS) }
             return dispatched
+        }
+
+        @JavascriptInterface
+        fun typeHumanText(text: String): Boolean {
+            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return false
+            if (text.isEmpty()) return false
+            val chars = text.toCharArray()
+            val kcm = runCatching { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) }.getOrNull()
+                ?: return false
+
+            holder.webView.post {
+                val webView = holder.webView
+                if (!webView.isAttachedToWindow || webView.width <= 0 || webView.height <= 0) return@post
+                if (!webView.hasFocus()) {
+                    runCatching { webView.requestFocus() }
+                }
+
+                var delayMs = 20L
+                for (ch in chars) {
+                    val stepGap = 28L + (Math.random() * 34.0).toLong()
+                    val charToType = ch
+                    val scheduledAt = delayMs
+                    webView.postDelayed({
+                        if (!TelegramAutomationBus.snapshot().xAutoEnabled) return@postDelayed
+                        if (!webView.isAttachedToWindow) return@postDelayed
+                        try {
+                            val rawEvents = kcm.getEvents(charArrayOf(charToType))
+                            if (rawEvents != null && rawEvents.isNotEmpty()) {
+                                val baseNow = SystemClock.uptimeMillis()
+                                for ((idx, ev) in rawEvents.withIndex()) {
+                                    val t = baseNow + idx.toLong()
+                                    val timed = KeyEvent(
+                                        baseNow,
+                                        t,
+                                        ev.action,
+                                        ev.keyCode,
+                                        ev.repeatCount,
+                                        ev.metaState,
+                                        ev.deviceId,
+                                        ev.scanCode,
+                                        ev.flags,
+                                        InputDevice.SOURCE_KEYBOARD
+                                    )
+                                    webView.dispatchKeyEvent(timed)
+                                }
+                            } else {
+                                @Suppress("DEPRECATION")
+                                val fallbackEv = KeyEvent(
+                                    SystemClock.uptimeMillis(),
+                                    charToType.toString(),
+                                    KeyCharacterMap.VIRTUAL_KEYBOARD,
+                                    0
+                                )
+                                webView.dispatchKeyEvent(fallbackEv)
+                            }
+                        } catch (_: Throwable) {}
+                    }, scheduledAt)
+                    delayMs += stepGap
+                }
+            }
+            return true
         }
         private fun captureWebViewRectBitmap(webView: WebView, rectSpec: String): Bitmap? {
             val parts = rectSpec.split(',')
