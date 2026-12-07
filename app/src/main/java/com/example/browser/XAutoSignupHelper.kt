@@ -269,6 +269,29 @@ object XAutoSignupHelper {
                   }
                 }
 
+                function dispatchHumanFingerTap(el) {
+                  if (!el || !el.isConnected) return false;
+                  try {
+                    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  } catch (_) {}
+                  try {
+                    const r = el.getBoundingClientRect();
+                    if (r.width >= 4 && r.height >= 4) {
+                      const offsetX = (Math.random() - 0.5) * Math.min(24, r.width * 0.28);
+                      const offsetY = (Math.random() - 0.5) * Math.min(10, r.height * 0.25);
+                      const cx = r.left + r.width / 2 + offsetX;
+                      const cy = r.top + r.height / 2 + offsetY;
+                      const iw = window.innerWidth || document.documentElement.clientWidth || 390;
+                      if (window.BlastAutoBridge && typeof window.BlastAutoBridge.performRealHumanTap === 'function') {
+                        if (window.BlastAutoBridge.performRealHumanTap(cx, cy, iw)) {
+                          return true;
+                        }
+                      }
+                    }
+                  } catch (_) {}
+                  return dispatchFullTap(el);
+                }
+
                 function findClickableByRegex(regex, excludeRegex) {
                   const primary = [...document.querySelectorAll('button, a, div[role="button"], span[role="button"], [role="link"], div[tabindex="0"], span[tabindex="0"], label')];
                   let matches = primary.filter(el => {
@@ -1056,6 +1079,14 @@ object XAutoSignupHelper {
 
                       const isLoadingSpinner = [...document.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(isVisible);
                       if (isLoadingSpinner) {
+                        if (emailContinueClickedAt > 0 && now - emailContinueClickedAt > 20000) {
+                          if (!humanReported) {
+                            humanReported = true;
+                            if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
+                              window.BlastAutoBridge.onXHumanVerificationOrError('Continue spinner timed out — opening new browser');
+                            }
+                          }
+                        }
                         return;
                       }
 
@@ -1063,72 +1094,66 @@ object XAutoSignupHelper {
                         lowText.includes('something went wrong') &&
                         (lowText.includes('please try again') || lowText.includes('try again'));
                       if (hasOnboardSomethingWentWrong && emailContinueClickedAt > 0) {
+                        if (emailContinueRetries >= 2) {
+                          if (now - emailContinueClickedAt < 2500) {
+                            return;
+                          }
+                          if (!humanReported) {
+                            humanReported = true;
+                            if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
+                              window.BlastAutoBridge.onXHumanVerificationOrError('Continue did not advance after 2 clicks (Something went wrong)');
+                            }
+                          }
+                          return;
+                        }
                         if (emailSomethingWrongCount === 0) {
                           emailSomethingWrongCount = 1;
                           emailSomethingWrongAt = now;
                           return;
                         }
-                        if (now - emailSomethingWrongAt < 2200) {
+                        if (now - emailSomethingWrongAt < 2000) {
                           return;
                         }
                         emailSomethingWrongAt = now;
-                        if (emailSomethingWrongCount === 1) {
-                          emailSomethingWrongCount = 2;
-                          const contBtnRetry = findClickableByRegex(/^continue$|^next$/i);
-                          if (contBtnRetry) {
-                            emailContinueClickedAt = now;
-                            dispatchFullTap(contBtnRetry);
-                          }
-                          return;
+                        const contBtnRetry = findClickableByRegex(/^continue$|^next$/i);
+                        if (contBtnRetry) {
+                          emailContinueRetries = 2;
+                          emailContinueClickedAt = now;
+                          dispatchHumanFingerTap(contBtnRetry);
                         }
-                        let reloadedOnce = false;
-                        try {
-                          reloadedOnce = sessionStorage.getItem('__blastXOnboardReload_' + cid) === '1';
-                        } catch (_) {}
-                        if (!reloadedOnce) {
-                          try { sessionStorage.setItem('__blastXOnboardReload_' + cid, '1'); } catch (_) {}
-                          emailFilledAt = 0;
-                          emailContinueClickedAt = 0;
-                          emailContinueRetries = 0;
-                          emailSomethingWrongCount = 0;
-                          emailSomethingWrongAt = 0;
-                          window.location.href = 'https://x.com/login';
-                          return;
-                        }
-                        if (!humanReported) {
-                          humanReported = true;
-                          if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
-                            window.BlastAutoBridge.onXHumanVerificationOrError('X onboarding error: Something went wrong');
+                        return;
+                      }
+
+                      if (emailContinueRetries >= 2 && emailContinueClickedAt > 0) {
+                        if (now - emailContinueClickedAt > 3500) {
+                          if (!humanReported) {
+                            humanReported = true;
+                            if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
+                              window.BlastAutoBridge.onXHumanVerificationOrError('Continue did not advance after 2 clicks');
+                            }
                           }
                         }
                         return;
                       }
 
                       const contBtn = findClickableByRegex(/^continue$|^next$/i);
-                      if (contBtn && (emailInput.value || '').trim() === st.xEmail && now - emailFilledAt > 400) {
-                        const cooldownMs = emailContinueClickedAt === 0 ? 0 : 4500;
+                      if (contBtn && (emailInput.value || '').trim() === st.xEmail && now - emailFilledAt > 450) {
+                        const cooldownMs = emailContinueRetries === 0 ? 0 : 4000;
                         if (now - emailContinueClickedAt > cooldownMs) {
-                          if (emailContinueRetries >= 2) {
+                          if (emailContinueRetries === 1) {
                             setReactValue(emailInput, st.xEmail);
-                          }
-                          if (emailContinueRetries >= 5) {
-                            if (!humanReported) {
-                              humanReported = true;
-                              if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
-                                window.BlastAutoBridge.onXHumanVerificationOrError('Stuck on X email Continue');
-                              }
-                            }
-                            return;
                           }
                           emailContinueRetries++;
                           emailContinueClickedAt = now;
-                          dispatchFullTap(contBtn);
+                          dispatchHumanFingerTap(contBtn);
                         }
-                      } else if (!contBtn && emailContinueClickedAt > 0 && now - emailContinueClickedAt > 22000) {
-                        emailFilledAt = 0;
-                        emailContinueClickedAt = 0;
-                        emailContinueRetries = 0;
-                        window.location.href = 'https://x.com/login';
+                      } else if (!contBtn && emailContinueClickedAt > 0 && now - emailContinueClickedAt > 20000) {
+                        if (!humanReported) {
+                          humanReported = true;
+                          if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
+                            window.BlastAutoBridge.onXHumanVerificationOrError('Continue timed out — opening new browser');
+                          }
+                        }
                       }
                       return;
                     }

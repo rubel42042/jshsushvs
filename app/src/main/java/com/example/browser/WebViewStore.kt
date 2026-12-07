@@ -15,8 +15,11 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -578,6 +581,127 @@ class WebViewStore(private val appContext: Context) {
             holder.webView.post {
                 holder.latestCallbacks?.onXCompletedAndSendToTelegram?.invoke()
             }
+        }
+
+        @JavascriptInterface
+        fun performRealHumanTap(cssX: Float, cssY: Float, cssInnerWidth: Float): Boolean {
+            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return false
+            if (cssX.isNaN() || cssY.isNaN()) return false
+
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var dispatched = false
+            holder.webView.post {
+                try {
+                    val webView = holder.webView
+                    val w = webView.width
+                    val h = webView.height
+                    if (w <= 0 || h <= 0) {
+                        dispatched = false
+                        return@post
+                    }
+                    val scale = if (cssInnerWidth > 0f) {
+                        w.toFloat() / cssInnerWidth
+                    } else {
+                        @Suppress("DEPRECATION")
+                        webView.scale
+                    }.coerceAtLeast(0.5f)
+                    val viewX = (cssX * scale).coerceIn(2f, (w - 2).toFloat().coerceAtLeast(2f))
+                    val viewY = (cssY * scale).coerceIn(2f, (h - 2).toFloat().coerceAtLeast(2f))
+
+                    if (!webView.hasFocus()) {
+                        runCatching { webView.requestFocus() }
+                    }
+
+                    val downTime = SystemClock.uptimeMillis()
+                    val holdMs = 55L + (Math.random() * 40.0).toLong()
+                    val props = arrayOf(
+                        MotionEvent.PointerProperties().apply {
+                            id = 0
+                            toolType = MotionEvent.TOOL_TYPE_FINGER
+                        }
+                    )
+                    val downCoords = arrayOf(
+                        MotionEvent.PointerCoords().apply {
+                            x = viewX
+                            y = viewY
+                            pressure = 0.62f + (Math.random() * 0.14).toFloat()
+                            size = 0.22f
+                            touchMajor = 24f
+                            touchMinor = 20f
+                        }
+                    )
+                    val downEvent = MotionEvent.obtain(
+                        downTime,
+                        downTime,
+                        MotionEvent.ACTION_DOWN,
+                        1,
+                        props,
+                        downCoords,
+                        0,
+                        0,
+                        1f,
+                        1f,
+                        0,
+                        0,
+                        InputDevice.SOURCE_TOUCHSCREEN,
+                        0
+                    )
+                    try {
+                        webView.dispatchTouchEvent(downEvent)
+                    } finally {
+                        downEvent.recycle()
+                    }
+
+                    val driftX = ((Math.random() - 0.5) * 0.8).toFloat()
+                    val driftY = ((Math.random() - 0.5) * 0.8).toFloat()
+                    val upX = (viewX + driftX).coerceIn(2f, (w - 2).toFloat().coerceAtLeast(2f))
+                    val upY = (viewY + driftY).coerceIn(2f, (h - 2).toFloat().coerceAtLeast(2f))
+
+                    webView.postDelayed({
+                        try {
+                            val upTime = SystemClock.uptimeMillis()
+                            val upCoords = arrayOf(
+                                MotionEvent.PointerCoords().apply {
+                                    x = upX
+                                    y = upY
+                                    pressure = 0f
+                                    size = 0f
+                                    touchMajor = 22f
+                                    touchMinor = 18f
+                                }
+                            )
+                            val upEvent = MotionEvent.obtain(
+                                downTime,
+                                upTime,
+                                MotionEvent.ACTION_UP,
+                                1,
+                                props,
+                                upCoords,
+                                0,
+                                0,
+                                1f,
+                                1f,
+                                0,
+                                0,
+                                InputDevice.SOURCE_TOUCHSCREEN,
+                                0
+                            )
+                            try {
+                                webView.dispatchTouchEvent(upEvent)
+                            } finally {
+                                upEvent.recycle()
+                            }
+                        } catch (_: Throwable) {}
+                    }, holdMs)
+                    dispatched = true
+                } catch (_: Throwable) {
+                    dispatched = false
+                } finally {
+                    latch.countDown()
+                }
+            }
+            runCatching { latch.await(350L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            return dispatched
         }
         private fun captureWebViewRectBitmap(webView: WebView, rectSpec: String): Bitmap? {
             val parts = rectSpec.split(',')
